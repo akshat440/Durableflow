@@ -1,142 +1,173 @@
 <div align="center">
 
-# ⚡ DurableFlow
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f2027,50:2c5364,100:00b4db&height=200&section=header&text=DurableFlow&fontSize=60&fontColor=ffffff&desc=Workflows%20that%20survive%20dead%20workers&descAlignY=65" width="100%" alt="DurableFlow banner"/>
 
-### Workflows that survive dead workers, and don't pay twice
+![Java](https://img.shields.io/badge/Java_21-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring_Boot-6DB33F?style=for-the-badge&logo=springboot&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![Gradle](https://img.shields.io/badge/Gradle-02303A?style=for-the-badge&logo=gradle&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
 
-![Java](https://img.shields.io/badge/Java-21-f89820?style=for-the-badge&logo=openjdk&logoColor=white)
-![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.3-6db33f?style=for-the-badge&logo=springboot&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169e1?style=for-the-badge&logo=postgresql&logoColor=white)
-![Python](https://img.shields.io/badge/Python-Simulator-3776ab?style=for-the-badge&logo=python&logoColor=white)
-![Status](https://img.shields.io/badge/Status-In_development-yellow?style=for-the-badge)
+**A durable DAG workflow engine with crash recovery, safer retries and data-driven scheduling.**
 
-[🎬 Demo](#-the-demo) · [🏗 Architecture](#-architecture) · [🚀 Quick start](#-quick-start) · [📊 Results](#-results) · [🗺 Roadmap](#-roadmap)
+[**Highlights**](#-highlights) • [**Demo**](#-failure-demo) • [**Architecture**](#-architecture) • [**Quick start**](#-quick-start) • [**Research**](#-research) • [**Roadmap**](#-roadmap)
 
 </div>
 
 ---
 
-## ✨ What it does
+## 🌟 Highlights
 
-| 🔗 DAG execution | 🔒 Fencing tokens | ♻️ Recovery | 💳 Effect Ledger |
-|:---:|:---:|:---:|:---:|
-| Tasks run only after their parents succeed | A stale worker’s commit is rejected | Expired leases are retried with backoff | A retried payment checks before resending |
+<table>
+<tr>
+<td width="50%" valign="top">
 
-## 🎬 The demo
+### 🔒 Fencing tokens
+A worker that lost its lease **cannot commit** over its replacement.
 
-> A worker charges a (fake) bank, then freezes before reporting it. What happens next?
+</td>
+<td width="50%" valign="top">
+
+### ♻️ Self-healing
+Heartbeats, a lease sweeper and retries with **backoff and jitter**.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 💳 Effect Ledger
+Intent is recorded before a side effect. A retry **checks before resending**.
+
+</td>
+<td valign="top">
+
+### 🧠 Smarter ordering
+Choose **FIFO** or **shortest task first**, learned from past runs.
+
+</td>
+</tr>
+</table>
+
+## 🎬 Failure demo
+
+> [!TIP]
+> Freeze a worker right after it charges a (fake) bank. The customer is still charged **once**.
 
 ```mermaid
 sequenceDiagram
-    participant A as 🧑‍🔧 Worker A
+    autonumber
+    participant A as 🔵 Worker A
     participant S as ⚙️ Server
-    participant K as 🏦 Fake bank
-    participant B as 🧑‍🔧 Worker B
-    A->>S: begin effect (token 1)
+    participant K as 🏦 Bank
+    participant B as 🟢 Worker B
+    A->>S: record intent (token 1)
     A->>K: charge
-    Note over A: ❄️ frozen
-    Note over S: lease expires, effect is UNKNOWN
-    B->>S: claim (token 2)
-    B->>K: was it charged?
+    rect rgba(255, 80, 80, 0.15)
+        Note over A: ❄️ Worker freezes
+        Note over S: ⏱️ Lease expires
+    end
+    B->>S: take over (token 2)
+    B->>K: already charged?
     K-->>B: yes
-    B->>S: confirm, complete ✅
-    A->>S: late report (token 1)
-    S-->>A: ❌ rejected
+    B->>S: ✅ confirm and complete
+    A--xS: late report rejected
 ```
 
 ## 🏗 Architecture
 
 ```mermaid
 flowchart LR
-    UI[🖥 Live run page] -->|REST| CP
-    W[👷 Java workers] -->|REST| CP
-    subgraph CP[⚙️ Control plane]
-        E[Engine] --- R[Sweeper] --- F[Effect Ledger]
+    UI([🖥️ Live run page]):::ui --> API
+    W([👷 Java workers]):::worker --> API
+    subgraph CP [Control plane]
+        API[REST API]:::core --> E[Engine and scheduler]:::core
+        S[Recovery sweeper]:::warn --> E
+        API --> F[Effect Ledger]:::money
     end
-    CP --> DB[(🐘 PostgreSQL)]
+    E --> DB[(PostgreSQL)]:::db
+    F --> DB
+    classDef ui fill:#8e44ad,color:#fff,stroke:none
+    classDef worker fill:#0969da,color:#fff,stroke:none
+    classDef core fill:#1a7f37,color:#fff,stroke:none
+    classDef warn fill:#9a6700,color:#fff,stroke:none
+    classDef money fill:#cf222e,color:#fff,stroke:none
+    classDef db fill:#334155,color:#fff,stroke:none
 ```
 
 ## 🚀 Quick start
 
-**You need:** Java 21, Gradle 8, Docker
+**Requirements:** Java 21 • Gradle 8 • Docker
 
 ```bash
 docker compose up -d
 gradle :control-plane:test :worker-java:installDist
-gradle :control-plane:bootRun
+gradle :control-plane:bootRun --args='--durableflow.policy=shortest'
 ```
 
-In two more terminals:
+In another terminal, start a worker:
 
 ```bash
 worker-java/build/install/worker-java/bin/worker-java
 ```
 
-Open **http://localhost:8080** and click **Start payment run**.
+Then open **http://localhost:8080** 🎉
 
 <details>
-<summary><b>🧪 Try breaking it</b> (click to expand)</summary>
+<summary>🧪 <b>Break it yourself</b></summary>
 
-1. Wait for a worker to print `CHARGED. Freeze me now`.
-2. Press `Ctrl+Z` in that terminal.
-3. Watch the other worker take over after about 20 seconds.
-4. Type `fg` to wake the frozen worker and see it rejected.
+<br>
 
-The page should show **1 bank charge**.
+1. Start **two** workers and click **Start payment run**.
+2. When one prints `CHARGED`, press `Ctrl+Z` in its terminal.
+3. Watch the other take over in about 20 seconds.
+4. Type `fg` and watch the late report get rejected.
+
 </details>
 
-## 📊 Results
+## 📊 Research
 
-Simulations on a sample of the [Alibaba 2018 cluster trace](https://github.com/alibaba/clusterdata).
+Trace-driven simulation on **43,483 jobs** from the [Alibaba 2018 cluster trace](https://github.com/alibaba/clusterdata), 50 workers.
 
-**Shared cluster:** 43,483 jobs, 50 workers. Mean job completion time compared with FIFO:
+**Reduction in mean job completion time, shortest task first vs FIFO**
 
-| Load | 🟢 Shortest job first | 🔴 Critical path first |
-|:---:|:---:|:---:|
-| 50% | 40% lower | 2.4× as long |
-| 80% | 75% lower | 4.3× as long |
-| 95% | 85% lower | 10× as long |
+```mermaid
+xychart-beta
+    x-axis ["50% load", "80% load", "95% load"]
+    y-axis "Percent lower" 0 --> 100
+    bar [39.9, 74.7, 84.7]
+```
+
+| Question | Finding |
+|---|---|
+| 📌 Does policy matter for one job alone? | Barely: critical path gains 0.1–2.0% |
+| 🚦 On a shared cluster? | Critical path took 2.4–10× as long as FIFO |
+| 🎯 What if estimates are 10× wrong? | Still 38.6–81.6% lower than FIFO |
+| 🐘 Do big jobs starve? | Not here: largest 5% averaged 0.77× FIFO time at 95% load |
 
 > [!IMPORTANT]
-> These are **semi-synthetic simulations**, not measurements of this engine. Arrival times are rescaled, task durations are known in advance, and workers are identical.
-
-<details>
-<summary><b>Single-job experiment</b></summary>
-
-10,715 DAGs with five or more tasks, each run alone (one cyclic graph skipped). Critical path beat FIFO by 2.0%, 0.6% and 0.1% on 2, 4 and 8 workers.
-</details>
-
-<details>
-<summary><b>Reproduce</b></summary>
-
-Put `batch_task.csv` in `research/datasets/raw/`, then:
-
-```bash
-mkdir -p research/datasets/out
-head -n 200000 research/datasets/raw/batch_task.csv > research/datasets/out/sample.csv
-python3 research/datasets/parse_alibaba.py research/datasets/out/sample.csv > research/datasets/out/dags.jsonl
-python3 research/simulator/simulate.py research/datasets/out/dags.jsonl
-python3 research/simulator/shared.py research/datasets/out/dags.jsonl
-```
-</details>
+> **Semi-synthetic simulation, not engine benchmarks.** Arrivals are rescaled and workers are identical. Durations are exact unless the row says otherwise. The single-job test used 10,715 graphs.
 
 ## 🗺 Roadmap
 
-- [x] DAG engine, leases, fencing tokens
-- [x] Heartbeats, retries, crash recovery
-- [x] Effect Ledger and live run page
-- [x] Scheduling simulator
-- [ ] Duration prediction with calibrated bounds
-- [ ] gRPC worker protocol
-- [ ] Authentication and tenants
-- [ ] Workflow editor (Next.js)
+| Status | Feature |
+|:---:|---|
+| ✅ | DAG execution, leases, fencing, recovery |
+| ✅ | Effect Ledger and live run page |
+| ✅ | Trace experiments and selectable scheduling |
+| ⬜ | Continuous integration |
+| ⬜ | gRPC workers and authentication |
+| ⬜ | Workflow editor in Next.js |
 
 ## ⚠️ Limitations
 
-This is a learning and research project, not production software. There is no authentication, the server is local only, and it does **not** guarantee exactly-once side effects.
+A learning and research project, **not production software**. No authentication, local only, and no exactly-once guarantee for side effects.
 
 <div align="center">
 
-⭐ **Star the repo if you find it interesting**
+**⭐ If you like this project, give it a star**
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:00b4db,100:0f2027&height=100&section=footer" width="100%" alt=""/>
 
 </div>
