@@ -35,7 +35,10 @@ public class Worker {
                 try {
                     if (claim.get("nodeKey").asText().equals("pay")) {
                         if (!pay(task, body)) continue;
-                    } else Thread.sleep(30_000); // stand-in for real work
+                    } else { // stand-in for real work: a task named sleep5 takes 5 seconds
+                        String name = claim.get("nodeKey").asText();
+                        Thread.sleep(name.matches("sleep\\d{1,3}") ? Integer.parseInt(name.substring(5)) * 1000L : 30_000);
+                    }
                 } finally { beat.cancel(false); }
                 boolean ok = post(task + "/complete", body).statusCode() == 200;
                 System.out.println((ok ? "completed " : "REJECTED stale commit ") + label);

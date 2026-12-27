@@ -13,7 +13,7 @@ table{width:100%;border-collapse:collapse;margin-top:8px}
 td,th{text-align:left;padding:4px;border-bottom:1px solid #8884}
 </style>
 <h1>DurableFlow live runs</h1>
-<button id="go">Start A → B run</button> <button id="pay">Start payment run</button> <span id="note"></span>
+<button id="go">Start A → B run</button> <button id="pay">Start payment run</button> <button id="mix">Start mixed run</button> <span id="note"></span>
 <div id="runs"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -35,6 +35,7 @@ async function start(name, nodes) {
   } catch (e) { $('note').textContent = 'Could not start the run: ' + e.message; }
 }
 $('go').onclick = () => start('demo', [{key:'A',deps:[]},{key:'B',deps:['A']}]);
+$('mix').onclick = () => start('mixed', [{key:'sleep20',deps:[]},{key:'sleep3',deps:[]}]);
 $('pay').onclick = () => start('payment', [{key:'pay',deps:[]}]);
 async function refresh() {
   try {

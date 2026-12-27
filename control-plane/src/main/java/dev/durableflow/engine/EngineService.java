@@ -15,7 +15,25 @@ public class EngineService {
     private final JdbcTemplate db;
     private final ObjectMapper json;
 
-    public EngineService(JdbcTemplate db, ObjectMapper json) { this.db = db; this.json = json; }
+    private final String order;
+
+    public EngineService(JdbcTemplate db, ObjectMapper json,
+            @org.springframework.beans.factory.annotation.Value("${durableflow.policy:fifo}") String policy) {
+        this.db = db;
+        this.json = json;
+        this.order = switch (policy) {
+            case "fifo" -> "t.ready_at, t.id";
+            // average time of past successful attempts; tasks with no history go first, to learn them
+            case "shortest" -> """
+                (SELECT avg(extract(epoch FROM a.ended_at-a.started_at)) FROM attempts a
+                  JOIN task_runs p ON p.id=a.task_id JOIN runs pr ON pr.id=p.run_id
+                  JOIN workflow_versions pv ON pv.id=pr.workflow_version_id
+                  WHERE a.outcome='SUCCEEDED' AND p.node_key=t.node_key AND pv.name=
+                    (SELECT name FROM workflow_versions WHERE id=r.workflow_version_id)) NULLS FIRST,
+                t.ready_at, t.id""";
+            default -> throw new IllegalArgumentException("unknown policy: " + policy);
+        };
+    }
 
     public record Claim(UUID taskId, String nodeKey, long token) {}
 
@@ -59,12 +77,12 @@ public class EngineService {
 
     @Transactional
     public Optional<Claim> claim(UUID worker) {
-        var claim = db.query("""
+        var claim = db.query(("""
             UPDATE task_runs SET status='LEASED', fencing_token=fencing_token+1, attempt_no=attempt_no+1,
               lease_owner=?, lease_expires_at=now()+interval '15 seconds'
             WHERE id=(SELECT t.id FROM task_runs t JOIN runs r ON r.id=t.run_id
-              WHERE t.status='READY' AND r.status='RUNNING' FOR UPDATE OF t SKIP LOCKED LIMIT 1)
-            RETURNING id,node_key,fencing_token""",
+              WHERE t.status='READY' AND r.status='RUNNING' ORDER BY %s FOR UPDATE OF t SKIP LOCKED LIMIT 1)
+            RETURNING id,node_key,fencing_token""").formatted(order),
             (rs, i) -> new Claim(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3)), worker)
             .stream().findFirst();
         claim.ifPresent(c -> db.update("INSERT INTO attempts(task_id,attempt_no,worker_id,token) " +
