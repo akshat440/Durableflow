@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DurableFlow</title>
+<style>
+:root{color-scheme:light dark}
+body{font:15px system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px}
+button{font:inherit;padding:8px 16px;cursor:pointer}
+section{border:1px solid #8886;border-radius:10px;padding:14px;margin:14px 0}
+.task{display:inline-block;padding:10px 16px;border-radius:8px;margin:4px 8px 4px 0;color:#fff;background:#666}
+.SUCCEEDED{background:#1a7f37}.RUNNING,.LEASED{background:#0969da}.RETRY_WAIT{background:#9a6700}.FAILED{background:#cf222e}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+td,th{text-align:left;padding:4px;border-bottom:1px solid #8884}
+</style>
+<h1>DurableFlow live runs</h1>
+<button id="go">Start A → B run</button> <button id="pay">Start payment run</button> <span id="note"></span>
+<div id="runs"></div>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+};
+async function post(url, body, headers) {
+  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json', ...headers}, body});
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+async function start(name, nodes) {
+  try {
+    const v = await post('/v1/workflows', JSON.stringify({name, nodes}));
+    await post(`/v1/workflows/${v.versionId}/runs`, null, {'Idempotency-Key': crypto.randomUUID()});
+  } catch (e) { $('note').textContent = 'Could not start the run: ' + e.message; }
+}
+$('go').onclick = () => start('demo', [{key:'A',deps:[]},{key:'B',deps:['A']}]);
+$('pay').onclick = () => start('payment', [{key:'pay',deps:[]}]);
+async function refresh() {
+  try {
+    const r = await fetch('/v1/dashboard');
+    if (!r.ok) throw new Error(r.status);
+    const runs = await r.json();
+    $('runs').replaceChildren(...runs.map(run => {
+      const box = el('section');
+      box.append(el('h3', `Run ${run.id.slice(0,8)}: ${run.status}`));
+      run.tasks.forEach(t => box.append(el('span', `${t.node_key}: ${t.status}`, 'task ' + t.status)));
+      const table = el('table');
+      const row = (cells, tag) => { const tr = el('tr'); cells.forEach(c => tr.append(el(tag, c))); table.append(tr); };
+      row(['Task','Token','Worker','Outcome'], 'th');
+      run.attempts.forEach(a => row([a.node_key, a.token, a.worker, a.outcome], 'td'));
+      box.append(table, el('p', `Bank charges for this run: ${run.charges}`));
+      return box;
+    }));
+    $('note').textContent = '';
+  } catch (e) { $('note').textContent = 'Server not reachable'; }
+  setTimeout(refresh, 1000);
+}
+refresh();
+</script>

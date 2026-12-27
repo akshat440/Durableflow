@@ -1,5 +1,7 @@
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/durableflow
+    url: jdbc:postgresql://localhost:5433/durableflow
     username: durableflow
     password: ${DB_PASSWORD:durableflow}
+server:
+  address: 127.0.0.1 # no auth yet: local only

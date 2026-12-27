@@ -59,13 +59,17 @@ public class EngineService {
 
     @Transactional
     public Optional<Claim> claim(UUID worker) {
-        return db.query("""
-            UPDATE task_runs SET status='LEASED', fencing_token=fencing_token+1, lease_owner=?,
-              lease_expires_at=now()+interval '15 seconds'
-            WHERE id=(SELECT id FROM task_runs WHERE status='READY' FOR UPDATE SKIP LOCKED LIMIT 1)
+        var claim = db.query("""
+            UPDATE task_runs SET status='LEASED', fencing_token=fencing_token+1, attempt_no=attempt_no+1,
+              lease_owner=?, lease_expires_at=now()+interval '15 seconds'
+            WHERE id=(SELECT t.id FROM task_runs t JOIN runs r ON r.id=t.run_id
+              WHERE t.status='READY' AND r.status='RUNNING' FOR UPDATE OF t SKIP LOCKED LIMIT 1)
             RETURNING id,node_key,fencing_token""",
             (rs, i) -> new Claim(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3)), worker)
             .stream().findFirst();
+        claim.ifPresent(c -> db.update("INSERT INTO attempts(task_id,attempt_no,worker_id,token) " +
+            "SELECT id,attempt_no,lease_owner,fencing_token FROM task_runs WHERE id=?", c.taskId()));
+        return claim;
     }
 
     @Transactional
@@ -81,6 +85,7 @@ public class EngineService {
             UUID.class, outputRef, task, token);
         if (runs.isEmpty()) return false; // stale or expired
         UUID run = runs.get(0);
+        closeAttempt(task, token, "SUCCEEDED", null);
         for (UUID child : db.queryForList("SELECT child_id FROM task_deps WHERE parent_id=? ORDER BY child_id",
                 UUID.class, task))
             db.update("UPDATE task_runs SET remaining_deps=remaining_deps-1, " +
@@ -89,6 +94,60 @@ public class EngineService {
         db.update("UPDATE runs SET status='SUCCEEDED' WHERE id=? AND NOT EXISTS " +
             "(SELECT 1 FROM task_runs WHERE run_id=? AND status<>'SUCCEEDED')", run, run);
         return true;
+    }
+
+    @Transactional
+    public boolean heartbeat(UUID task, long token) {
+        return db.update("UPDATE task_runs SET lease_expires_at=now()+interval '15 seconds' WHERE id=? " +
+            "AND status IN ('LEASED','RUNNING') AND fencing_token=? AND lease_expires_at>now()", task, token) == 1;
+    }
+
+    @Transactional
+    public boolean fail(UUID task, long token, String error) {
+        var rows = db.queryForList("SELECT run_id FROM task_runs WHERE id=? AND status='RUNNING' " +
+            "AND fencing_token=? AND lease_expires_at>now() FOR UPDATE", UUID.class, task, token);
+        if (rows.isEmpty()) return false;
+        retryOrFail(task, rows.get(0), token, "FAILED", error);
+        return true;
+    }
+
+    /** Recovers at most one expired lease per transaction, and releases due retries. */
+    @Transactional
+    public boolean sweepOne() {
+        db.update("UPDATE task_runs SET status='READY' WHERE status='RETRY_WAIT' AND next_retry_at<=now()");
+        var rows = db.queryForList("SELECT id,run_id,fencing_token FROM task_runs " +
+            "WHERE status IN ('LEASED','RUNNING') AND lease_expires_at<=now() FOR UPDATE SKIP LOCKED LIMIT 1");
+        if (rows.isEmpty()) return false;
+        var r = rows.get(0);
+        retryOrFail((UUID) r.get("id"), (UUID) r.get("run_id"), (Long) r.get("fencing_token"), "LEASE_EXPIRED", null);
+        return true;
+    }
+
+    private void retryOrFail(UUID task, UUID run, long token, String outcome, String error) {
+        closeAttempt(task, token, outcome, error);
+        db.update("UPDATE effects SET state='UNKNOWN' WHERE task_id=? AND state='SENT'", task);
+        // exponential backoff with jitter
+        String status = db.queryForObject("""
+            UPDATE task_runs SET
+              status=CASE WHEN attempt_no<max_attempts THEN 'RETRY_WAIT' ELSE 'FAILED' END,
+              next_retry_at=now()+(power(2,attempt_no-1)+random())*interval '1 second',
+              lease_owner=NULL, lease_expires_at=NULL
+            WHERE id=? RETURNING status""", String.class, task);
+        event(run, "TASK_" + status);
+        if (status.equals("FAILED")) db.update("UPDATE runs SET status='FAILED' WHERE id=?", run);
+    }
+
+    private void closeAttempt(UUID task, long token, String outcome, String error) {
+        db.update("UPDATE attempts SET ended_at=now(), outcome=?, error=? WHERE task_id=? AND token=?",
+            outcome, error, task, token);
+    }
+
+    /** Locks the task if this token still holds it, and returns a key that is the same on every attempt. */
+    @Transactional
+    public Optional<String> lockLease(UUID task, long token) {
+        return db.queryForList("SELECT run_id::text || ':' || node_key FROM task_runs WHERE id=? " +
+            "AND status='RUNNING' AND fencing_token=? AND lease_expires_at>now() FOR UPDATE",
+            String.class, task, token).stream().findFirst();
     }
 
     public String status(UUID run) {
