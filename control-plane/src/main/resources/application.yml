@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/durableflow
+    username: durableflow
+    password: ${DB_PASSWORD:durableflow}

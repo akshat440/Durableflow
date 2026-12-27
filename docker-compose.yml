@@ -1,0 +1,8 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: durableflow
+      POSTGRES_USER: durableflow
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-durableflow}
+    ports: ["5432:5432"]

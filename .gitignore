@@ -1,0 +1,6 @@
+.env
+build/
+.gradle/
+research/datasets/raw/
+research/datasets/out/
+__pycache__/
