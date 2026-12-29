@@ -17,7 +17,9 @@ public class DashboardController {
             "ON e.run_id=r.id AND e.seq=1 ORDER BY e.at DESC LIMIT 5");
         for (var run : runs) {
             run.put("tasks", db.queryForList(
-                "SELECT node_key, status FROM task_runs WHERE run_id=? ORDER BY node_key", run.get("id")));
+                "SELECT c.node_key, c.status, c.contract, (SELECT string_agg(p.node_key, ',') FROM task_deps d " +
+                "JOIN task_runs p ON p.id=d.parent_id WHERE d.child_id=c.id) AS parents " +
+                "FROM task_runs c WHERE c.run_id=? ORDER BY c.node_key", run.get("id")));
             run.put("attempts", db.queryForList(
                 "SELECT t.node_key, a.token, left(a.worker_id::text,8) AS worker, " +
                 "coalesce(a.outcome,'IN PROGRESS') AS outcome FROM attempts a " +

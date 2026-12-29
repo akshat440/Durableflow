@@ -12,6 +12,9 @@ public final class DagValidator {
                     || deps.put(n.key(), n.deps()) != null)
                 throw new IllegalArgumentException("missing or duplicate key/deps: " + n.key());
         }
+        for (var n : w.nodes())
+            if (!Set.of("idempotent", "queryable", "none").contains(n.contract()))
+                throw new IllegalArgumentException("unknown contract: " + n.contract());
         Set<String> done = new HashSet<>();
         for (String k : deps.keySet()) visit(k, deps, done, new ArrayList<>());
     }

@@ -66,8 +66,8 @@ public class EngineService {
         for (var n : w.nodes()) {
             UUID id = UUID.randomUUID();
             ids.put(n.key(), id);
-            db.update("INSERT INTO task_runs(id,tenant_id,run_id,node_key,status,remaining_deps) VALUES (?,?,?,?,?,?)",
-                id, TENANT, run, n.key(), n.deps().isEmpty() ? "READY" : "PENDING", n.deps().size());
+            db.update("INSERT INTO task_runs(id,tenant_id,run_id,node_key,status,remaining_deps,contract) VALUES (?,?,?,?,?,?,?)",
+                id, TENANT, run, n.key(), n.deps().isEmpty() ? "READY" : "PENDING", n.deps().size(), n.contract());
         }
         for (var n : w.nodes())
             for (String d : n.deps()) db.update("INSERT INTO task_deps VALUES (?,?)", ids.get(d), ids.get(n.key()));
@@ -147,12 +147,14 @@ public class EngineService {
         // exponential backoff with jitter
         String status = db.queryForObject("""
             UPDATE task_runs SET
-              status=CASE WHEN attempt_no<max_attempts THEN 'RETRY_WAIT' ELSE 'FAILED' END,
+              status=CASE WHEN contract='none' AND status='RUNNING' THEN 'NEEDS_OPERATOR'
+                          WHEN attempt_no<max_attempts THEN 'RETRY_WAIT' ELSE 'FAILED' END,
               next_retry_at=now()+(power(2,attempt_no-1)+random())*interval '1 second',
               lease_owner=NULL, lease_expires_at=NULL
             WHERE id=? RETURNING status""", String.class, task);
         event(run, "TASK_" + status);
         if (status.equals("FAILED")) db.update("UPDATE runs SET status='FAILED' WHERE id=?", run);
+        if (status.equals("NEEDS_OPERATOR")) db.update("UPDATE runs SET status='BLOCKED' WHERE id=?", run);
     }
 
     private void closeAttempt(UUID task, long token, String outcome, String error) {

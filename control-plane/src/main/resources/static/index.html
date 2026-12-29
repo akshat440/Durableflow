@@ -13,7 +13,7 @@ table{width:100%;border-collapse:collapse;margin-top:8px}
 td,th{text-align:left;padding:4px;border-bottom:1px solid #8884}
 </style>
 <h1>DurableFlow live runs</h1>
-<button id="go">Start A → B run</button> <button id="pay">Start payment run</button> <button id="mix">Start mixed run</button> <span id="note"></span>
+<button id="go">Start A → B run</button> <button id="pay">Start payment run</button> <button id="mix">Start mixed run</button> <button id="unsafe">Start unsafe-task run</button> <span id="note"></span>
 <div id="runs"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -36,7 +36,39 @@ async function start(name, nodes) {
 }
 $('go').onclick = () => start('demo', [{key:'A',deps:[]},{key:'B',deps:['A']}]);
 $('mix').onclick = () => start('mixed', [{key:'sleep20',deps:[]},{key:'sleep3',deps:[]}]);
+$('unsafe').onclick = () => start('unsafe', [{key:'sleep5',deps:[]},
+  {key:'send_email',deps:['sleep5'],contract:'none'},{key:'sleep3',deps:['send_email']}]);
 $('pay').onclick = () => start('payment', [{key:'pay',deps:[]}]);
+function svg(tag, attrs, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  return e;
+}
+const colors = {SUCCEEDED:'#1a7f37', RUNNING:'#0969da', LEASED:'#0969da', RETRY_WAIT:'#9a6700',
+  FAILED:'#cf222e', NEEDS_OPERATOR:'#8250df'};
+function graph(tasks) {
+  const by = Object.fromEntries(tasks.map(t => [t.node_key, t]));
+  const parents = t => t.parents ? t.parents.split(',') : [];
+  const depth = k => Math.max(0, ...parents(by[k]).map(p => depth(p) + 1));
+  const rows = {}, pos = {};
+  tasks.forEach(t => {
+    const x = depth(t.node_key), y = rows[x] = (rows[x] ?? -1) + 1;
+    pos[t.node_key] = [x * 220 + 4, y * 76 + 4];
+  });
+  const w = Object.keys(rows).length * 220, ht = (Math.max(...Object.values(rows)) + 1) * 76;
+  const s = svg('svg', {viewBox:`0 0 ${w} ${ht}`, width:'100%', style:`max-width:${w}px`});
+  tasks.forEach(t => parents(t).forEach(p => s.append(svg('line', {x1:pos[p][0] + 180, y1:pos[p][1] + 28,
+    x2:pos[t.node_key][0], y2:pos[t.node_key][1] + 28, stroke:'#888', 'stroke-width':2}))));
+  tasks.forEach(t => {
+    const [x, y] = pos[t.node_key];
+    s.append(svg('rect', {x, y, width:180, height:58, rx:10, fill:colors[t.status] || '#666'}),
+      svg('text', {x:x + 10, y:y + 18, fill:'#fff', 'font-weight':'bold'}, t.node_key),
+      svg('text', {x:x + 10, y:y + 34, fill:'#fff', 'font-size':12}, t.status),
+      svg('text', {x:x + 10, y:y + 50, fill:'#fff', 'font-size':11}, 'contract: ' + t.contract));
+  });
+  return s;
+}
 async function refresh() {
   try {
     const r = await fetch('/v1/dashboard');
@@ -45,7 +77,7 @@ async function refresh() {
     $('runs').replaceChildren(...runs.map(run => {
       const box = el('section');
       box.append(el('h3', `Run ${run.id.slice(0,8)}: ${run.status}`));
-      run.tasks.forEach(t => box.append(el('span', `${t.node_key}: ${t.status}`, 'task ' + t.status)));
+      box.append(graph(run.tasks));
       const table = el('table');
       const row = (cells, tag) => { const tr = el('tr'); cells.forEach(c => tr.append(el(tag, c))); table.append(tr); };
       row(['Task','Token','Worker','Outcome'], 'th');

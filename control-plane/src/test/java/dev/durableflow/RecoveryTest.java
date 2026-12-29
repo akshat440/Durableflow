@@ -67,6 +67,19 @@ class RecoveryTest {
     }
 
     @Test
+    void unsafeTaskIsNotRetriedAfterItsWorkerDies() throws Exception {
+        var v = engine.publish(new Workflow("unsafe", List.of(new Workflow.Node("send", List.of(), "none"))));
+        var run = engine.submit(v, "unsafe");
+        var c = engine.claim(UUID.randomUUID()).orElseThrow();
+        engine.start(c.taskId(), c.token());
+        jdbc.update("UPDATE task_runs SET lease_expires_at=now()-interval '1 second' WHERE id=?", c.taskId());
+        engine.sweepOne();
+        skipBackoff();
+        assertTrue(engine.claim(UUID.randomUUID()).isEmpty());
+        assertEquals("BLOCKED", engine.status(run));
+    }
+
+    @Test
     void runFailsAfterThreeAttempts() throws Exception {
         var run = submit("poison");
         for (int i = 0; i < 3; i++) {
